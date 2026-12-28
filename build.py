@@ -42,17 +42,37 @@ def main():
     ap.add_argument("--test-hooks", action="store_true", help="(for testing only) expose a few game classes")
     args = ap.parse_args()
 
+    import hashlib
+    if not os.path.exists(args.asar):
+        sys.exit(f"ERROR: {args.asar} not found. Put app.asar at the top level of the repo (same folder as build.py).")
+    raw = open(args.asar, "rb").read()
+    print(f"app.asar: {len(raw)} bytes, sha256 {hashlib.sha256(raw).hexdigest()}")
+    print("(the original PolyTrack 0.6.3 app.asar is 16248489 bytes)")
+    if raw[:120].lstrip().startswith((b"version https://git-lfs", b"<!DOCTYPE", b"<html", b"{")):
+        sys.exit("ERROR: app.asar is not the real game file (it looks like a text/web page). Download it again and upload it as a file.")
     if os.path.exists(args.out):
         shutil.rmtree(args.out)
     os.makedirs(args.out)
-    n = extract_asar(args.asar, args.out)
+    try:
+        n = extract_asar(args.asar, args.out)
+    except Exception as e:
+        sys.exit(f"ERROR: could not open app.asar ({e}). The file is probably damaged or is not an Electron app.asar.")
     print(f"extracted {n} game files")
+    for need in ("simulation_worker.bundle.js", "main.bundle.js", "index.html", "polytrack_physics.wasm"):
+        if not os.path.exists(os.path.join(args.out, need)) and not os.path.exists(os.path.join(args.out, "lib", need)):
+            sys.exit(f"ERROR: {need} is missing inside app.asar, so this is not the PolyTrack game. Found: {sorted(os.listdir(args.out))[:15]}")
 
     # --- physics worker copy with the improver add-on
     worker = open(os.path.join(args.out, "simulation_worker.bundle.js"), encoding="utf-8").read()
     anchor = "$o.length=0,onmessage=r;"
     if worker.count(anchor) != 1:
-        sys.exit("ERROR: physics worker anchor not found - this is not PolyTrack 0.6.3.")
+        ver = "unknown"
+        try:
+            import re
+            ver = (re.findall(r"Version ([0-9.]+)", open(os.path.join(args.out, "index.html"), encoding="utf-8").read()) or ["unknown"])[0]
+        except Exception:
+            pass
+        sys.exit(f"ERROR: the physics worker in this app.asar does not match PolyTrack 0.6.3 (game version found: {ver}, anchor count: {worker.count(anchor)}). This tool needs the 0.6.3 Windows build's app.asar.")
     patch = open(os.path.join(HERE, "bf_worker_patch.js"), encoding="utf-8").read()
     open(os.path.join(args.out, "bf_worker.js"), "w", encoding="utf-8").write(worker.replace(anchor, patch))
 
